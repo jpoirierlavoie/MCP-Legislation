@@ -13,7 +13,7 @@ from unittest import TestCase, main, mock, skipUnless
 from pipeline import config, d1_api, load, validate
 from pipeline.discovery import relations as d_relations
 from pipeline.ingest import extrait_consolidation_quebec
-from pipeline.model import Article, Division, Law
+from pipeline.model import Article, DISPOSITION_SORT_BASE, Division, Law, sort_key
 from pipeline.refresh import (
     ErreurAcquisition,
     ErreurPrevol,
@@ -54,6 +54,44 @@ def _sample_combo(law_id: str = "loi-x", lang: str = "fr", date: str = "2026-10-
     rep = validate.validate(law_id, lang, divs, arts)
     return ParsedCombo(law_id=law_id, lang=lang, cfg_law={"id": law_id},
                        law=law, divisions=divs, articles=arts, report=rep)
+
+
+def _mock_mcp_get_articles(articles_list, args: dict):
+    from_b = args["from"]
+    to_b = args["to"]
+    nums = {a.number for a in articles_list}
+    bad = [b for b in (from_b, to_b) if not b[:1].isdigit() and b not in nums]
+    if bad:
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"Borne(s) de plage introuvable(s) dans {args['law']} ({args.get('lang', 'fr')}) : {', '.join(bad)}.",
+                }
+            ],
+            "isError": True,
+        }
+    lo, hi = sorted((sort_key(from_b), sort_key(to_b)))
+    rows = [
+        {
+            "number": a.number,
+            "text": a.text,
+            "history": a.history,
+            "division_path": a.division_path,
+            "repealed": bool(a.repealed),
+        }
+        for a in sorted(articles_list, key=lambda x: (x.sort_key or 0, x.id or 0))
+        if lo <= (a.sort_key or 0) <= hi
+    ]
+    off = int(args.get("offset") or 0)
+    lim = int(args.get("limit") or 200)
+    page_rows = rows[off : off + lim]
+    if not page_rows:
+        return {
+            "content": [{"type": "text", "text": "Aucun article dans cette plage/liste."}],
+            "isError": True,
+        }
+    return {"structuredContent": {"total": len(rows), "articles": page_rows}}
 
 class _FakeD1:
     name = "fake"
@@ -806,13 +844,8 @@ class TestDiffEtApply(TestCase):
                         for d in ds
                     ]}}
                 if name == "get_articles":
-                    hi = sort_key(args["to"])
                     src = arts_a if lid == "qccs-dist-mtl" else arts_b
-                    rows = [
-                        {"number": a.number, "text": a.text, "history": a.history, "division_path": a.division_path, "repealed": bool(a.repealed)}
-                        for a in src if (a.sort_key or 0) <= hi
-                    ]
-                    return {"structuredContent": {"total": len(rows), "articles": rows}}
+                    return _mock_mcp_get_articles(src, args)
                 if name == "get_division":
                     src = arts_a if lid == "qccs-dist-mtl" else arts_b
                     p = args["path"]
@@ -830,8 +863,8 @@ class TestDiffEtApply(TestCase):
         self.assertEqual(diffs[0].added_articles, [])
         self.assertEqual(diffs[1].added_articles, [])
         self.assertIn(("list_laws", {"domains": ["all"], "structure": False, "lang": "fr"}), client.calls)
-        get_art_tos = [a["to"] for n, a in client.calls if n == "get_articles"]
-        self.assertEqual(get_art_tos, ["annexe", "annexe"])
+        get_art_bounds = [(a["from"], a["to"]) for n, a in client.calls if n == "get_articles"]
+        self.assertEqual(get_art_bounds, [("0", "0-fin"), ("0", "0-fin")])
 
     def test_apply_refresh_relations_dirty_pour_pdf_reglement_seul(self):
         from pipeline import refresh as R
@@ -958,13 +991,7 @@ class TestDiffEtApply(TestCase):
                         for d in c.divisions
                     ]}}
                 if name == "get_articles":
-                    hi = sort_key(args["to"])
-                    rows = [
-                        {"number": a.number, "text": a.text, "history": a.history, "division_path": a.division_path, "repealed": bool(a.repealed)}
-                        for a in sorted(c.articles, key=lambda x: (x.sort_key or 0, x.id or 0))
-                        if (a.sort_key or 0) <= hi
-                    ]
-                    return {"structuredContent": {"total": len(rows), "articles": rows}}
+                    return _mock_mcp_get_articles(c.articles, args)
                 if name == "get_division":
                     p = args["path"]
                     self.div_calls[c.law_id].append(p)
@@ -1057,15 +1084,7 @@ class TestDiffEtApply(TestCase):
                             roots.append(node)
                     return {"structuredContent": {"tree": roots}}
                 if name == "get_articles":
-                    hi = sort_key(args["to"])
-                    rows = [
-                        {"number": a.number, "text": a.text, "history": a.history, "division_path": a.division_path, "repealed": bool(a.repealed)}
-                        for a in sorted(c.articles, key=lambda x: (x.sort_key or 0, x.id or 0))
-                        if (a.sort_key or 0) <= hi
-                    ]
-                    off = int(args.get("offset") or 0)
-                    lim = int(args.get("limit") or 200)
-                    return {"structuredContent": {"total": len(rows), "articles": rows[off:off + lim]}}
+                    return _mock_mcp_get_articles(c.articles, args)
                 if name == "get_division":
                     p = args["path"]
                     self.div_calls[c.law_id].append(p)
@@ -1087,6 +1106,72 @@ class TestDiffEtApply(TestCase):
             self.assertEqual(d.status, "unchanged", f"{d.law_id}: {d}")
             first_div = client.div_calls[d.law_id][0]
             self.assertTrue(first_div.startswith("ps:"), f"{d.law_id} premier appel get_division={first_div}")
+
+    def test_diff_all_mcp_loi_uniquement_annexe_hors_plage_prefixe(self):
+        from pipeline import refresh as R
+
+        law = Law(
+            id="ann-seule", name_fr="Annexe seule", name_en="Annex only",
+            official_cite="RLRQ, c. A-0", consol_date_fr="2026-05-01",
+            source="pdf", unit="article",
+        )
+        divs = [
+            Division(law_id="ann-seule", lang="fr", kind="annexe", path="ps:1", heading="ANNEXE A", sort_order=1),
+        ]
+        arts = [
+            Article(
+                law_id="ann-seule", lang="fr", number="annexe-a", text="Annexe A.",
+                division_path="ps:1", sort_key=DISPOSITION_SORT_BASE + 1_000_000,
+            ),
+        ]
+        load.prepare(law, divs, arts, id_base=700)
+        combo = ParsedCombo(
+            law_id="ann-seule", lang="fr",
+            cfg_law={"id": "ann-seule", "source": "pdf", "jurisdiction": "qc"},
+            law=law, divisions=divs, articles=arts,
+            report=validate.validate("ann-seule", "fr", divs, arts),
+        )
+
+        class _FakeAnnOnlyMcp:
+            def __init__(self):
+                self.div_calls: list[str] = []
+
+            def connect(self):
+                pass
+
+            def call_tool(self, name: str, args: dict):
+                if name == "list_laws":
+                    return {"structuredContent": {"laws": [{
+                        "id": "ann-seule",
+                        "name_fr": law.name_fr,
+                        "official_cite": law.official_cite,
+                        "consol_date_fr": law.consol_date_fr,
+                        "article_count": 1,
+                    }]}}
+                if name == "get_structure":
+                    return {"structuredContent": {"tree": [{
+                        "path": d.path, "kind": d.kind, "number": d.number,
+                        "heading": d.heading, "repealed": False, "children": [],
+                    } for d in divs]}}
+                if name == "get_articles":
+                    return _mock_mcp_get_articles(arts, args)
+                if name == "get_division":
+                    self.div_calls.append(args["path"])
+                    rows = [
+                        {
+                            "number": a.number, "text": a.text, "history": a.history,
+                            "division_path": a.division_path, "repealed": bool(a.repealed),
+                        }
+                        for a in arts if a.division_path == args["path"]
+                    ]
+                    return {"structuredContent": {"articles": rows, "pagination": {"total": len(rows)}}}
+                raise AssertionError(f"outil inattendu : {name}")
+
+        client = _FakeAnnOnlyMcp()
+        with mock.patch("pipeline.refresh.McpReadClient", return_value=client):
+            diffs = R.diff_all_mcp([combo], "https://legislation.test/mcp", deep_mcp=True)
+        self.assertEqual([d.status for d in diffs], ["unchanged"])
+        self.assertEqual(client.div_calls, ["ps:1"])
 
 
 class TestDownloadWithRetry(TestCase):
