@@ -1217,6 +1217,43 @@ class TestDownloadWithRetry(TestCase):
             self.assertFalse(dest_fail.exists())
             self.assertEqual(list(dest_fail.parent.glob(".*.part")), [])
 
+    def test_mcp_read_client_retry_after_entier_date_http_et_invalide(self):
+        from pipeline import refresh as R
+
+        self.assertEqual(R._parse_retry_after("12"), 12)
+        self.assertEqual(R._parse_retry_after("not-a-date"), 5)
+        self.assertEqual(R._parse_retry_after(None), 5)
+        self.assertGreater(R._parse_retry_after("Wed, 01 Jan 2099 00:00:00 GMT"), 60)
+
+        class _FakeJsonResp:
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self) -> _FakeJsonResp:
+                return self
+
+            def __exit__(self, *_exc: object) -> bool:
+                return False
+
+            def read(self) -> bytes:
+                return b'{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}'
+
+        hdrs = Message()
+        hdrs["Retry-After"] = "Fri, 04 Dec 2026 00:00:00 GMT"
+        err503 = urllib.error.HTTPError(
+            "https://legislation.test/mcp", 503, "Service Unavailable", hdrs=hdrs, fp=None
+        )
+        client = R.McpReadClient("https://legislation.test/mcp", token="tok", pace_sec=0.0)
+        with (
+            mock.patch(
+                "pipeline.refresh.urllib.request.urlopen",
+                side_effect=[err503, _FakeJsonResp()],
+            ),
+            mock.patch("pipeline.refresh.time.sleep") as sleep_mock,
+        ):
+            res = client._rpc("tools/list", {})
+        self.assertEqual(res, {"tools": []})
+        self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [1])
+
 
 if __name__ == "__main__":
     main()

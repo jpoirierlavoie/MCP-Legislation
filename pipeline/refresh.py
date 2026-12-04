@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import email.utils
 import hashlib
 import json
 import os
@@ -526,6 +527,20 @@ def diff_combo_d1(
         old_consol_date=old_date, new_consol_date=new_date,
     )
 
+def _parse_retry_after(raw: str | None, default: int = 5) -> int:
+    if not raw:
+        return default
+    s = raw.strip()
+    if s.isdigit():
+        return int(s)
+    try:
+        dt = email.utils.parsedate_to_datetime(s)
+    except (TypeError, ValueError):
+        return default
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(1, int((dt - datetime.now(timezone.utc)).total_seconds()))
+
 class McpReadClient:
 
     def __init__(self, url: str, token: str | None = None, pace_sec: float = 0.25):
@@ -562,7 +577,7 @@ class McpReadClient:
                     body = resp.read().decode("utf-8", "replace")
             except urllib.error.HTTPError as e:
                 if e.code in (429, 502, 503, 504) and attempt < 4:
-                    wait = int(e.headers.get("Retry-After", "5")) if e.headers else 5
+                    wait = _parse_retry_after(e.headers.get("Retry-After") if e.headers else None)
                     time.sleep(max(1, min(wait, 60)))
                     continue
                 raise ErreurAcquisition(f"MCP HTTP {e.code} sur {method}") from e
