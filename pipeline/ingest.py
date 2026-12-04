@@ -75,7 +75,7 @@ def extrait_consolidation_quebec(html: str) -> str | None:
             return f"{m.group(3)}-{_FR_MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
     return None
 
-def fetch_consolidation(url: str, essais: int = 4) -> str | None:
+def fetch_consolidation(url: str, essais: int = 5) -> str | None:
     if not url.startswith("https://"):
         raise ValueError(f"Schéma URL non autorisé : {url}")
     for essai in range(essais):
@@ -84,7 +84,7 @@ def fetch_consolidation(url: str, essais: int = 4) -> str | None:
             html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
         except Exception:
             if essai + 1 < essais:
-                time.sleep(3 * (2**essai))
+                time.sleep(min(60, 3 * (2**essai)))
                 continue
             return None
         return extrait_consolidation_quebec(html)
