@@ -111,6 +111,8 @@ jobs:
           )
           if [ -n "${LAWS:-}" ]; then
             args+=(--laws "$LAWS")
+          else
+            args+=(--exclude-pdf)
           fi
           if [ "$MODE" = "appliquer" ]; then
             args+=(--fast-mcp)
@@ -323,6 +325,8 @@ jobs:
           fi
           if [ -n "${LAWS:-}" ]; then
             args+=(--laws "$LAWS")
+          else
+            args+=(--exclude-pdf)
           fi
           python -m pipeline.refresh "${args[@]}"
 

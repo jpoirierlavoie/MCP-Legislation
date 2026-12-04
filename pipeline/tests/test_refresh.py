@@ -637,6 +637,58 @@ class TestDiffEtApply(TestCase):
         self.assertEqual(len(combos_s), 1)
         self.assertTrue(combos_s[0].report.ok)
 
+    def test_exclude_pdf_ignore_entrees_pdf_et_desactive_full_corpus(self):
+        from pipeline import refresh as R
+
+        c_lims = _sample_combo("ca-l-1", "fr", date="2026-10-01", art_text="Texte fédéral.")
+        c_lims.law.source = "lims"
+        c_lims.law.jurisdiction = "ca"
+        cfg_pdf = {
+            "id": "qccs-dist-mtl", "source": "pdf", "jurisdiction": "qc",
+            "name_fr": "Directive", "name_en": "Directive", "official_cite": "Dir.",
+            "fonction": "directive", "langs": ["fr"], "pdf": {"fr": "absent.pdf"},
+        }
+        cfg_lims = {
+            "id": "ca-l-1", "source": "lims", "jurisdiction": "ca",
+            "name_fr": "Loi LIMS", "name_en": "LIMS Act", "official_cite": "L.R.C.",
+            "langs": ["fr"],
+        }
+
+        class _BilanLims:
+            source_sha256 = "1234"
+            numeros_refuses: set[str] = set()
+
+        with tempfile.TemporaryDirectory() as tmp_out:
+            with mock.patch("pipeline.config.load_all_laws", return_value=[cfg_pdf, cfg_lims]), \
+                 mock.patch("pipeline.refresh.ensure_lims_repo", return_value="deadbeef"), \
+                 mock.patch("pipeline.ingest._acquiert_pdf", side_effect=AssertionError("PDF ne doit pas être acquis")), \
+                 mock.patch("pipeline.ingest._acquiert_lims", return_value=(c_lims.divisions, c_lims.articles, _BilanLims())), \
+                 mock.patch(
+                     "pipeline.refresh.diff_all_mcp",
+                     return_value=[
+                         R.ComboDiff(
+                             law_id="ca-l-1", lang="fr", status="unchanged",
+                             old_consol_date="2026-10-01", new_consol_date="2026-10-01",
+                         ),
+                         R.ComboDiff(
+                             law_id="ca-l-1", lang="en", status="unchanged",
+                             old_consol_date="2026-10-01", new_consol_date="2026-10-01",
+                         ),
+                     ],
+                 ):
+                rc = R.main([
+                    "--mode", "prepare",
+                    "--exclude-pdf",
+                    "--ensure-lims-repo",
+                    "--compare-mcp",
+                    "--out-dir", tmp_out,
+                ])
+            self.assertEqual(rc, 0)
+            plan = json.loads((Path(tmp_out) / "refresh-plan.json").read_text(encoding="utf-8"))
+            self.assertFalse(plan["full_corpus"])
+            self.assertEqual(list(plan["sources"].keys()), ["ca-l-1|fr", "ca-l-1|en"])
+            self.assertTrue(any("source='pdf'" in w for w in plan["warnings"]))
+
     def test_sync_discovery_inclut_pdf_reglement_dans_qc_targeted(self):
         from pipeline import refresh as R
 

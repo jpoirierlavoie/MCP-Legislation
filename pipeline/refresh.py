@@ -191,11 +191,14 @@ def acquire_all(
     ensure_lims: bool = False,
     allow_not_in_force: bool = False,
     dates_override: dict[str, str] | None = None,
+    exclude_pdf: bool = False,
 ) -> tuple[list[ParsedCombo], str | None, list[str]]:
     all_cfg = config.load_all_laws()
     selected_cfg = (
         [l for l in all_cfg if l["id"] in set(law_ids)]
         if law_ids is not None
+        else [l for l in all_cfg if l.get("source") != "pdf"]
+        if exclude_pdf
         else all_cfg
     )
     if law_ids is not None:
@@ -227,6 +230,12 @@ def acquire_all(
     prev_lims_ref = config.LIMS_REF
     combos: list[ParsedCombo] = []
     warnings: list[str] = []
+    if exclude_pdf and law_ids is None:
+        n_pdf = sum(1 for l in all_cfg if l.get("source") == "pdf")
+        if n_pdf:
+            warnings.append(
+                f"{n_pdf} texte(s) source='pdf' ignoré(s) (--exclude-pdf : rafraîchissement local hors WAF)."
+            )
 
     try:
         config.SAMPLES_DIR = sdir
@@ -1254,6 +1263,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", default="local", choices=["local", "cloud"])
     ap.add_argument("--persist-to", default=None, help="Répertoire D1 local (--local uniquement).")
     ap.add_argument("--laws", default="", help="Sous-ensemble d'ids séparés par virgules (défaut : tout).")
+    ap.add_argument(
+        "--exclude-pdf",
+        action="store_true",
+        help="Ignorer les entrées source='pdf' lorsque --laws est vide (exécution CI sans PDF locaux).",
+    )
     ap.add_argument("--download", action="store_true", help="Retélécharger les EPUB LégisQuébec.")
     ap.add_argument("--samples-dir", default=None, help="Répertoire des EPUB (défaut pipeline/samples/).")
     ap.add_argument("--lims-repo", default=None, help="Chemin du clone laws-lois-xml.")
@@ -1274,7 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     law_ids = [s.strip() for s in args.laws.split(",") if s.strip()] or None
-    full_corpus = law_ids is None
+    full_corpus = law_ids is None and not args.exclude_pdf
     samples_dir = Path(args.samples_dir) if args.samples_dir else None
     lims_repo = Path(args.lims_repo) if args.lims_repo else None
     dates_override = (
@@ -1294,6 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
         ensure_lims=args.ensure_lims_repo,
         allow_not_in_force=args.allow_not_in_force,
         dates_override=dates_override,
+        exclude_pdf=args.exclude_pdf,
     )
 
     if args.expected_plan and args.mode == "apply":
