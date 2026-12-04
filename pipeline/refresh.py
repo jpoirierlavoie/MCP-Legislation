@@ -139,7 +139,7 @@ def ensure_lims_repo(lims_repo: Path, lims_ref: str = "HEAD") -> str:
         raise ErreurAcquisition(f"Référence LIMS introuvable ({lims_ref}) : {sha_res.stderr}")
     return sha_res.stdout.strip()
 
-def download_with_retry(url: str, dest: Path, essais: int = 3) -> Path:
+def download_with_retry(url: str, dest: Path, essais: int = 6) -> Path:
     _check_https_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     last_err: Exception | None = None
@@ -163,7 +163,7 @@ def download_with_retry(url: str, dest: Path, essais: int = 3) -> Path:
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
             if essai + 1 < essais:
-                time.sleep(2 * (essai + 1))
+                time.sleep(min(60, 3 * (2**essai)))
     raise ErreurAcquisition(f"Échec téléchargement {url} après {essais} essais : {last_err}")
 
 def _phase_b_se_check(epub: Path, articles: list[Any], rep: validate.Report) -> None:
@@ -284,6 +284,7 @@ def acquire_all(
                     epub = sdir / f"{law_id.upper()}-{lang}.epub"
                     if download or not epub.exists():
                         download_with_retry(cfg_law["epub"][lang], epub)
+                        time.sleep(0.25)
                     source_sha256 = hashlib.sha256(epub.read_bytes()).hexdigest()
                     if lang == "en":
                         with zipfile.ZipFile(epub) as zf:

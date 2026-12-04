@@ -4,7 +4,9 @@ import json
 import os
 import sqlite3
 import tempfile
+import urllib.error
 import zipfile
+from email.message import Message
 from pathlib import Path
 from unittest import TestCase, main, mock, skipUnless
 
@@ -13,6 +15,7 @@ from pipeline.discovery import relations as d_relations
 from pipeline.ingest import extrait_consolidation_quebec
 from pipeline.model import Article, Division, Law
 from pipeline.refresh import (
+    ErreurAcquisition,
     ErreurPrevol,
     ErreurValidation,
     ParsedCombo,
@@ -20,6 +23,7 @@ from pipeline.refresh import (
     build_markdown_report,
     build_sources_manifest,
     diff_combo_d1,
+    download_with_retry,
     verify_expected_plan,
 )
 
@@ -1083,6 +1087,51 @@ class TestDiffEtApply(TestCase):
             self.assertEqual(d.status, "unchanged", f"{d.law_id}: {d}")
             first_div = client.div_calls[d.law_id][0]
             self.assertTrue(first_div.startswith("ps:"), f"{d.law_id} premier appel get_division={first_div}")
+
+
+class TestDownloadWithRetry(TestCase):
+    def test_download_with_retry_survit_aux_502_transitoires(self):
+        class _FakeResp:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def __enter__(self) -> _FakeResp:
+                return self
+
+            def __exit__(self, *_exc: object) -> bool:
+                return False
+
+            def read(self) -> bytes:
+                return self._payload
+
+        url = "https://www.legisquebec.gouv.qc.ca/fr/epub/cs/CCQ-1991.epub"
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "CCQ-fr.epub"
+            err502 = urllib.error.HTTPError(url, 502, "Bad Gateway", hdrs=Message(), fp=None)
+            with (
+                mock.patch(
+                    "pipeline.refresh.urllib.request.urlopen",
+                    side_effect=[err502, err502, _FakeResp(b"PK\x03\x04epub")],
+                ),
+                mock.patch("pipeline.refresh.time.sleep") as sleep_mock,
+            ):
+                out = download_with_retry(url, dest)
+            self.assertEqual(out, dest)
+            self.assertEqual(dest.read_bytes(), b"PK\x03\x04epub")
+            self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [3, 6])
+            self.assertEqual(list(dest.parent.glob(".*.part")), [])
+
+            dest_fail = Path(tmp) / "FAIL-fr.epub"
+            with (
+                mock.patch("pipeline.refresh.urllib.request.urlopen", side_effect=err502),
+                mock.patch("pipeline.refresh.time.sleep") as sleep_fail,
+            ):
+                with self.assertRaises(ErreurAcquisition):
+                    download_with_retry(url, dest_fail, essais=2)
+            self.assertEqual([c.args[0] for c in sleep_fail.call_args_list], [3])
+            self.assertFalse(dest_fail.exists())
+            self.assertEqual(list(dest_fail.parent.glob(".*.part")), [])
+
 
 if __name__ == "__main__":
     main()
