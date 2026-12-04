@@ -561,7 +561,7 @@ class McpReadClient:
                     ctype = resp.headers.get("Content-Type", "")
                     body = resp.read().decode("utf-8", "replace")
             except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < 4:
+                if e.code in (429, 502, 503, 504) and attempt < 4:
                     wait = int(e.headers.get("Retry-After", "5")) if e.headers else 5
                     time.sleep(max(1, min(wait, 60)))
                     continue
@@ -658,11 +658,16 @@ def diff_all_mcp(
         while True:
             res_a = client.call_tool("get_articles", {
                 "law": c.law_id, "lang": c.lang,
-                "from": "préliminaire", "to": "annexe",
+                "from": "0", "to": "0-fin",
                 "limit": 200, "offset": offset,
             })
             if res_a.get("isError"):
-                if stored_count == 0:
+                err_txt = " ".join(
+                    str(blk.get("text") or "")
+                    for blk in (res_a.get("content") or [])
+                    if isinstance(blk, dict)
+                )
+                if stored_count == 0 or (offset == 0 and "Aucun article dans cette plage/liste." in err_txt):
                     break
                 raise ErreurAcquisition(f"MCP get_articles erreur sur {c.law_id}/{c.lang} : {res_a}")
             sc = res_a.get("structuredContent") or {}
