@@ -64,14 +64,14 @@ jobs:
 
           enligne_commit=$(git rev-parse --verify --quiet "${enligne}^{commit}" || true)
           if [ -n "$enligne_commit" ] && git merge-base --is-ancestor "$enligne_commit" "$ATTENDU_LONG"; then
-            git diff --name-only "$enligne_commit" "$ATTENDU_LONG" > /tmp/fichiers.txt
+            git diff --no-renames --name-only "$enligne_commit" "$ATTENDU_LONG" > /tmp/fichiers.txt
             changement_executable=0
             while IFS= read -r fichier; do
               [ -z "$fichier" ] && continue
               case "$fichier" in
                 .github/*|docs/*|test/*|eval/*|pipeline/*|curation/*|sources-officielles/*|\
                 README.md|CLAUDE.md|GEMINI.md|SECURITY.md|LICENSE|NOTICE|\
-                biome.json|tsconfig.json|vitest.config.ts|vitest.config.mts|osv-scanner.toml|\
+                biome.json|vitest.config.ts|vitest.config.mts|osv-scanner.toml|\
                 .gitignore|.gitattributes|.dev.vars.example)
                   ;;
                 package.json)
