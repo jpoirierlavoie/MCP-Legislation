@@ -4,7 +4,7 @@
 beautifulsoup4>=4.13
 # Accélérateur optionnel de parsing (BeautifulSoup l'utilise s'il est présent ;
 # sinon le backend stdlib html.parser est employé). Le pipeline n'en dépend pas.
-lxml>=6.1.0
+lxml>=6.2.0
 # Extraction PDF déterministe sans OCR ni LLM (recon_pdf.py / parser_pdf.py).
 # Borné <2 pour éviter les dépendances ML/ONNX de PyMuPDF 2.x.
 pymupdf>=1.24,<2
