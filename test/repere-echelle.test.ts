@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { ftsTokens, paginate, searchText, toFtsQuery } from "../src/lib";
+import { DISPOSITION_SORT_BASE, ftsTokens, paginate, searchText, toFtsQuery } from "../src/lib";
 import { RELAX_MIN_LOO_TOTAL } from "../src/relevance";
 import { construireOutils } from "../src/tools";
 
@@ -60,6 +60,66 @@ async function amorcerCorpus(): Promise<void> {
       .bind(id, lawId, "fr", number, id * 1000, "ga:l_i", texte)
       .run();
   }
+  await d
+    .prepare(
+      "INSERT INTO articles (id, law_id, lang, number, sort_key, division_path, text) " +
+        "VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(
+      10,
+      "essai-b",
+      "fr",
+      "annexe",
+      DISPOSITION_SORT_BASE,
+      "ga:l_i",
+      "Obligation zénithale de bornage du cadastre perpétuel.",
+    )
+    .run();
+  await d
+    .prepare(
+      "INSERT INTO articles (id, law_id, lang, number, sort_key, division_path, text) " +
+        "VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(
+      11,
+      "essai-a",
+      "fr",
+      "10",
+      10_000,
+      "ga:l_i",
+      "L'obligation zénithale emporte bornage dans le registre.",
+    )
+    .run();
+  await d
+    .prepare(
+      "INSERT INTO articles (id, law_id, lang, number, sort_key, division_path, text) " +
+        "VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(
+      12,
+      "essai-b",
+      "fr",
+      "11",
+      11_000,
+      "ga:l_i",
+      "Le droit ordinaire régit l'inscription hypothécaire stricte.",
+    )
+    .run();
+  await d
+    .prepare(
+      "INSERT INTO articles (id, law_id, lang, number, sort_key, division_path, text) " +
+        "VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(
+      13,
+      "essai-a",
+      "fr",
+      "10.1",
+      10_500,
+      "ga:l_i",
+      "Toute obligation zénithale de bornage produit effet entre voisins.",
+    )
+    .run();
   await d.prepare("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')").run();
 }
 
@@ -175,5 +235,60 @@ describe("les trois décomptes servis, et leurs trois sens", () => {
     } as never);
     expect((res.structuredContent as { fallback: string }).fallback).toBe("loo:introuvable");
     expect(res.content?.[0]?.text).toContain("introuvable");
+  });
+});
+
+describe("élargissement hors annexes quand `law` est précisé", () => {
+  it("une annexe d'une autre loi n'intercepte pas la requête destinée à la loi cible", async () => {
+    const cible = await searchText(
+      db(),
+      "obligation zénithale bornage cadastre",
+      "fr",
+      "essai-a",
+      paginate(5, 0),
+      { relax: true },
+    );
+    expect(cible.fallback).toEqual({ loo: "cadastre" });
+    expect(cible.hits.map((h) => `${h.law_id}|${h.number}`).sort()).toEqual([
+      "essai-a|10",
+      "essai-a|10.1",
+    ]);
+  });
+
+  it("un article ordinaire d'une autre loi continue d'activer le repli widened", async () => {
+    const elargi = await searchText(
+      db(),
+      "inscription hypothécaire stricte",
+      "fr",
+      "essai-a",
+      paginate(5, 0),
+      { relax: true },
+    );
+    expect(elargi.fallback).toBe("widened");
+    expect(elargi.hits.map((h) => `${h.law_id}|${h.number}`)).toEqual(["essai-b|11"]);
+  });
+
+  it("une recherche sans `law` ou ciblant l'autre loi retrouve toujours l'annexe", async () => {
+    const globale = await searchText(
+      db(),
+      "obligation zénithale bornage cadastre",
+      "fr",
+      undefined,
+      paginate(5, 0),
+      { relax: true },
+    );
+    expect(globale.fallback).toBeNull();
+    expect(globale.hits.map((h) => `${h.law_id}|${h.number}`)).toEqual(["essai-b|annexe"]);
+
+    const directe = await searchText(
+      db(),
+      "obligation zénithale bornage cadastre",
+      "fr",
+      "essai-b",
+      paginate(5, 0),
+      { relax: true },
+    );
+    expect(directe.fallback).toBeNull();
+    expect(directe.hits.map((h) => `${h.law_id}|${h.number}`)).toEqual(["essai-b|annexe"]);
   });
 });

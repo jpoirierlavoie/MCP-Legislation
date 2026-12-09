@@ -2237,6 +2237,7 @@ interface MatchScope {
   domains?: readonly string[];
   jurisdiction?: string;
   forum?: string;
+  excludeAnnexes?: boolean;
 }
 
 async function runMatch(
@@ -2278,11 +2279,16 @@ async function runMatch(
       );
     }
   }
+  if (scope.excludeAnnexes) {
+    clauses.push("AND a.sort_key < ?");
+    binds.push(DISPOSITION_SORT_BASE);
+  }
   const m = masqueLawId(env, "articles_fts.law_id");
   if (m) clauses.push(m);
+  const joinArticles = scope.excludeAnnexes ? "JOIN articles a ON a.id = articles_fts.rowid " : "";
   const where = `articles_fts MATCH ? AND articles_fts.lang = ? ${clauses.join(" ")}`;
   const totalRow = await db
-    .prepare(`SELECT COUNT(*) AS n FROM articles_fts WHERE ${where}`)
+    .prepare(`SELECT COUNT(*) AS n FROM articles_fts ${joinArticles}WHERE ${where}`)
     .bind(...binds)
     .first<{ n: number }>();
   const weightExpr =
@@ -2771,7 +2777,15 @@ export async function searchText(
   }
 
   if (lawId) {
-    const wide = await runMatch(db, match, lang, wideScope, page, false, env);
+    const wide = await runMatch(
+      db,
+      match,
+      lang,
+      { ...wideScope, excludeAnnexes: true },
+      page,
+      false,
+      env,
+    );
     if (wide.total > 0) {
       return {
         hits: await fuse(wide, await vecWide()),
