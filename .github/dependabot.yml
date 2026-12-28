@@ -25,9 +25,14 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       dev-minor-and-patch:
         dependency-type: "development"
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "zod"
         update-types:
           - "minor"
           - "patch"
