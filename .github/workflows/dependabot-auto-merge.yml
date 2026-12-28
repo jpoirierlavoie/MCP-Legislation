@@ -35,6 +35,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           DEP_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
         run: |
           set -euo pipefail
@@ -46,10 +47,17 @@ jobs:
               ;;
           esac
           case "$ECOSYSTEM" in
-            github_actions|github-actions) ;;
+            github_actions|github-actions|pip) ;;
             npm_and_yarn|npm)
               case "$DEP_TYPE" in
-                direct:development|indirect) ;;
+                direct:development|indirect)
+                  case ",${DEP_NAMES// /}," in
+                    *,zod,*|*,@poirierlavoie/mcp-socle,*|*,@biomejs/biome,*)
+                      echo "Skipping auto-merge for bundled/formatter package (${DEP_NAMES}); merge manually."
+                      exit 0
+                      ;;
+                  esac
+                  ;;
                 *)
                   echo "Skipping auto-merge for npm dependency-type=${DEP_TYPE}."
                   exit 0
